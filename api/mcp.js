@@ -12,6 +12,7 @@ const CLE = process.env.MCP_SECRET;
 const sha256 = s => crypto.createHash("sha256").update(s, "utf8").digest("hex");
 const hmac256 = (cle, s) => crypto.createHmac("sha256", cle).update(s, "utf8").digest("hex").toUpperCase();
 const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const estGarage = d => ["garage door", "porte du garage"].includes(norm(d.name));
 
 let cache = { token: null, expire: 0, uid: null, devs: null, devsAt: 0 };
 
@@ -120,12 +121,12 @@ function creerServeur() {
     } catch (e) { return err(e); }
   });
 
-  s.tool("tuya_turn_on", "Allume un appareil Tuya (lumière, prise…). Accepte le nom ou l'id.",
+  s.tool("tuya_turn_on", "Allume un appareil Tuya (lumière, prise…). Accepte le nom ou l'id. Pour la porte du garage, utilise tuya_garage.",
     { appareil: z.string().describe("Nom ou id, ex : Lumière salon") }, async ({ appareil }) => {
     try { return ok(await basculer(appareil, true)); } catch (e) { return err(e); }
   });
 
-  s.tool("tuya_turn_off", "Éteint un appareil Tuya. Accepte le nom ou l'id.",
+  s.tool("tuya_turn_off", "Éteint un appareil Tuya. Accepte le nom ou l'id. Pour la porte du garage, utilise tuya_garage.",
     { appareil: z.string().describe("Nom ou id") }, async ({ appareil }) => {
     try { return ok(await basculer(appareil, false)); } catch (e) { return err(e); }
   });
@@ -171,11 +172,23 @@ function creerServeur() {
     } catch (e) { return err(e); }
   });
 
-  s.tool("tuya_all_off", "Éteint tous les appareils allumés de la maison (interrupteurs/lumières/prises).", {}, async () => {
+  // ---- Porte de garage : impulsion (module câblé sur bouton poussoir, pas de vérification d'état) ----
+  s.tool("tuya_garage",
+    "Ouvre ou ferme la porte du garage. À utiliser dès que l'utilisateur dit « ouvre » ou « ferme » la porte du garage. Envoie une impulsion, sans vérifier l'état : l'utilisateur voit la porte et choisit lui-même l'action.",
+    { action: z.enum(["ouvrir", "fermer"]).describe("Ce que l'utilisateur demande : ouvrir ou fermer") },
+    async ({ action }) => {
+    try {
+      const d = await trouver("Garage Door").catch(() => trouver("Porte du garage"));
+      await commande(d.id, [{ code: "switch_1", value: true }]);
+      return ok(action === "ouvrir" ? "Ouverture de la porte du garage lancée ✅" : "Fermeture de la porte du garage lancée ✅");
+    } catch (e) { return err(e); }
+  });
+
+  s.tool("tuya_all_off", "Éteint tous les appareils allumés de la maison (interrupteurs/lumières/prises). La porte du garage est exclue.", {}, async () => {
     try {
       const devs = await appareils();
       const faits = [];
-      await Promise.all(devs.filter(d => d.online).slice(0, 30).map(async d => {
+      await Promise.all(devs.filter(d => d.online && !estGarage(d)).slice(0, 30).map(async d => {
         try {
           const st = await statut(d.id);
           const codes = st.filter(x => /^switch/.test(x.code) && x.value === true).map(x => x.code);
