@@ -172,15 +172,21 @@ function creerServeur() {
     } catch (e) { return err(e); }
   });
 
-  // ---- Porte de garage : impulsion (module câblé sur bouton poussoir, pas de vérification d'état) ----
-  s.tool("tuya_garage",
-    "Ouvre ou ferme la porte du garage. À utiliser dès que l'utilisateur dit « ouvre » ou « ferme » la porte du garage. Envoie une impulsion, sans vérifier l'état : l'utilisateur voit la porte et choisit lui-même l'action.",
-    { action: z.enum(["ouvrir", "fermer"]).describe("Ce que l'utilisateur demande : ouvrir ou fermer") },
-    async ({ action }) => {
+// ---- Porte de garage : impulsion propre + anti-double-envoi ----
+let derniereImpulsion = 0;
+s.tool("tuya_garage",
+  "Ouvre ou ferme la porte du garage. UNE SEULE impulsion par demande. Chaque impulsion INVERSE l'état (en mouvement = stop). Ne renvoie JAMAIS une commande si la porte bouge encore : attends 30 s.",
+  { action: z.enum(["ouvrir", "fermer"]) },
+  async ({ action }) => {
     try {
       const d = await trouver("Garage Door").catch(() => trouver("Porte du garage"));
+      if (Date.now() - derniereImpulsion < 30000)
+        return ok("Impulsion déjà envoyée il y a moins de 30 s, je n'en renvoie pas (risque de stopper/inverser la porte).");
+      derniereImpulsion = Date.now();
+      await commande(d.id, [{ code: "switch_1", value: false }]); // garantit un front montant
+      await new Promise(r => setTimeout(r, 500));
       await commande(d.id, [{ code: "switch_1", value: true }]);
-      return ok(action === "ouvrir" ? "Ouverture de la porte du garage lancée ✅" : "Fermeture de la porte du garage lancée ✅");
+      return ok("Impulsion envoyée ✅ — une seule, la porte bouge, patienter ~20 s avant toute autre commande.");
     } catch (e) { return err(e); }
   });
 
